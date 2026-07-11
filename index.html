@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CueGlass — Browser Teleprompter</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#171c24; --panel2:#1e2530; --text:#e8ecf1; --muted:#8b96a5;
+    --accent:#4fd1a5; --accent2:#3aa88a; --line:#2a3340; --danger:#e0665c;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:"Avenir Next","Segoe UI",system-ui,-apple-system,sans-serif;
+    line-height:1.5;
+  }
+  /* ---------- Editor screen ---------- */
+  #editor{max-width:880px; margin:0 auto; padding:32px 24px 48px; display:flex; flex-direction:column; gap:20px; min-height:100%;}
+  header{display:flex; align-items:center; gap:14px;}
+  header svg{flex:0 0 auto;}
+  .title h1{font-size:26px; letter-spacing:.5px; font-weight:700;}
+  .title p{color:var(--muted); font-size:14px;}
+  #script{
+    width:100%; min-height:300px; resize:vertical;
+    background:var(--panel); color:var(--text); border:1px solid var(--line);
+    border-radius:12px; padding:18px; font-size:16px; font-family:inherit; line-height:1.7;
+  }
+  #script:focus{outline:2px solid var(--accent); border-color:transparent;}
+  .stats{display:flex; gap:24px; flex-wrap:wrap; color:var(--muted); font-size:14px;}
+  .stats b{color:var(--text); font-weight:600;}
+  .controls{
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
+    gap:14px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px;
+  }
+  .ctl label{display:flex; justify-content:space-between; font-size:13px; color:var(--muted); margin-bottom:6px;}
+  .ctl label output{color:var(--text); font-weight:600;}
+  input[type=range]{width:100%; accent-color:var(--accent);}
+  .toggle{display:flex; align-items:center; gap:10px; font-size:14px; cursor:pointer; user-select:none;}
+  .toggle input{accent-color:var(--accent); width:17px; height:17px; cursor:pointer;}
+  .actions{display:flex; gap:12px; align-items:center; flex-wrap:wrap;}
+  button{
+    font-family:inherit; font-size:15px; font-weight:600; cursor:pointer;
+    border:none; border-radius:10px; padding:13px 26px; transition:transform .06s ease, background .15s ease;
+  }
+  button:active{transform:scale(.97);}
+  .primary{background:var(--accent); color:#08251c;}
+  .primary:hover{background:var(--accent2);}
+  .ghost{background:transparent; color:var(--muted); border:1px solid var(--line);}
+  .ghost:hover{color:var(--text); border-color:var(--muted);}
+  .hint{color:var(--muted); font-size:13px;}
+  kbd{
+    background:var(--panel2); border:1px solid var(--line); border-bottom-width:2px;
+    border-radius:5px; padding:1px 6px; font-size:12px; font-family:inherit;
+  }
+  #empty{
+    display:none; text-align:center; color:var(--muted); padding:26px;
+    border:1px dashed var(--line); border-radius:12px; font-size:14.5px;
+  }
+  #empty.show{display:block;}
+  /* ---------- Prompter screen ---------- */
+  #prompter{
+    position:fixed; inset:0; background:#000; display:none; overflow:hidden; z-index:10;
+  }
+  #prompter.active{display:block;}
+  #scrollwrap{position:absolute; inset:0; overflow:hidden;}
+  #scrolltext{
+    position:absolute; left:50%; transform:translateX(-50%);
+    width:min(88vw,900px); padding:45vh 0 60vh;
+    font-size:52px; font-weight:600; line-height:1.55; text-align:center;
+    white-space:pre-wrap; word-wrap:break-word; will-change:transform; color:#f4f6f8;
+  }
+  #prompter.mirrored #scrolltext{transform:translateX(-50%) scaleX(-1);}
+  #guide{
+    position:absolute; left:0; right:0; top:45vh; height:2px;
+    background:linear-gradient(90deg,transparent,var(--accent) 20%,var(--accent) 80%,transparent);
+    opacity:.55; pointer-events:none;
+  }
+  #fadeTop,#fadeBot{position:absolute; left:0; right:0; height:18vh; pointer-events:none; z-index:2;}
+  #fadeTop{top:0; background:linear-gradient(#000,transparent);}
+  #fadeBot{bottom:0; background:linear-gradient(transparent,#000);}
+  #hud{
+    position:absolute; left:0; right:0; bottom:0; z-index:5;
+    display:flex; align-items:center; gap:16px; padding:14px 20px;
+    background:rgba(10,13,18,.85); backdrop-filter:blur(6px);
+    transition:opacity .4s ease; font-size:14px; color:var(--muted);
+  }
+  #hud.hidden{opacity:0; pointer-events:none;}
+  #hud button{padding:8px 14px; font-size:13px;}
+  #timer{font-variant-numeric:tabular-nums; color:var(--text); font-weight:600;}
+  #speedLabel{color:var(--text); font-weight:600; min-width:46px; text-align:center;}
+  #progress{
+    position:absolute; top:0; left:0; height:3px; width:0%;
+    background:var(--accent); z-index:6; transition:width .2s linear;
+  }
+  #pausedBadge{
+    position:absolute; top:18px; right:20px; z-index:6;
+    background:rgba(224,102,92,.9); color:#fff; font-size:12px; font-weight:700;
+    letter-spacing:1px; padding:5px 12px; border-radius:20px; display:none;
+  }
+  #prompter.paused #pausedBadge{display:block;}
+  @media (max-width:640px){
+    #scrolltext{font-size:34px;}
+    .title h1{font-size:21px;}
+  }
+</style>
+</head>
+<body>
+
+<section id="editor">
+  <header>
+    <svg id="logoMark" width="52" height="52" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="CueGlass logo">
+      <rect x="4" y="10" width="56" height="44" rx="10" fill="#171c24" stroke="#4fd1a5" stroke-width="3"/>
+      <line x1="14" y1="24" x2="50" y2="24" stroke="#8b96a5" stroke-width="4" stroke-linecap="round"/>
+      <line x1="14" y1="40" x2="50" y2="40" stroke="#8b96a5" stroke-width="4" stroke-linecap="round" opacity=".45"/>
+      <line x1="10" y1="32" x2="54" y2="32" stroke="#4fd1a5" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="57" cy="32" r="4" fill="#4fd1a5"/>
+    </svg>
+    <div class="title">
+      <h1>CueGlass</h1>
+      <p>A clean browser teleprompter — paste your script, hit start, deliver it like a pro.</p>
+    </div>
+  </header>
+
+  <textarea id="script" placeholder="Paste or write your script here…" spellcheck="false"></textarea>
+  <div id="empty" class="show">Your script lives only on this page — nothing is uploaded or saved. Paste your talk, video script, or speech above to get a reading-time estimate and start prompting.</div>
+
+  <div class="stats">
+    <span>Words: <b id="wordCount">0</b></span>
+    <span>Estimated read time: <b id="readTime">0:00</b></span>
+    <span>At <b id="wpmEcho">140</b> words/min</span>
+  </div>
+
+  <div class="controls">
+    <div class="ctl">
+      <label>Speaking pace (WPM) <output id="wpmOut">140</output></label>
+      <input type="range" id="wpm" min="80" max="220" step="5" value="140">
+    </div>
+    <div class="ctl">
+      <label>Prompter font size <output id="fontOut">52px</output></label>
+      <input type="range" id="fontSize" min="28" max="90" step="2" value="52">
+    </div>
+    <div class="ctl" style="display:flex;align-items:center;">
+      <label class="toggle"><input type="checkbox" id="mirror"> Mirror text (beam-splitter rigs)</label>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="primary" id="startBtn">▶ Start prompting</button>
+    <button class="ghost" id="sampleBtn">Load sample script</button>
+    <span class="hint">In the prompter: <kbd>Space</kbd> play/pause · <kbd>↑</kbd><kbd>↓</kbd> speed · <kbd>←</kbd><kbd>→</kbd> jump · <kbd>M</kbd> mirror · <kbd>Esc</kbd> exit</span>
+  </div>
+</section>
+
+<section id="prompter" aria-hidden="true">
+  <div id="progress"></div>
+  <div id="pausedBadge">PAUSED</div>
+  <div id="scrollwrap">
+    <div id="scrolltext"></div>
+  </div>
+  <div id="guide"></div>
+  <div id="fadeTop"></div>
+  <div id="fadeBot"></div>
+  <div id="hud">
+    <button class="ghost" id="exitBtn">✕ Exit</button>
+    <button class="primary" id="playBtn">Pause</button>
+    <span>Speed</span>
+    <button class="ghost" id="slower">−</button>
+    <span id="speedLabel">1.0×</span>
+    <button class="ghost" id="faster">+</button>
+    <span id="timer">0:00 / 0:00</span>
+    <span style="margin-left:auto" class="hint">Move mouse to show controls</span>
+  </div>
+</section>
+
+<script>
+"use strict";
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  var scriptBox = $("script"), wordCount = $("wordCount"), readTime = $("readTime"),
+      wpmSlider = $("wpm"), wpmOut = $("wpmOut"), wpmEcho = $("wpmEcho"),
+      fontSlider = $("fontSize"), fontOut = $("fontOut"),
+      mirrorBox = $("mirror"), startBtn = $("startBtn"), sampleBtn = $("sampleBtn"),
+      emptyNote = $("empty"),
+      prompter = $("prompter"), scrolltext = $("scrolltext"),
+      hud = $("hud"), playBtn = $("playBtn"), exitBtn = $("exitBtn"),
+      slower = $("slower"), faster = $("faster"), speedLabel = $("speedLabel"),
+      timerEl = $("timer"), progress = $("progress");
+
+  var SAMPLE = "Welcome back to the channel!\n\nToday I want to walk you through the three biggest mistakes new creators make when they record talking-head videos — and exactly how to fix each one.\n\nMistake number one: reading with your eyes, not your voice. When your eyes dart across the screen, your audience can tell. The fix is simple: slow down, keep the text near your lens, and let the prompter come to you.\n\nMistake number two: writing like a writer instead of a speaker. Short sentences win. Contractions win. Read your script out loud once before you record — anywhere you stumble, rewrite it.\n\nAnd mistake number three: ignoring pacing. Most people speak comfortably at around one hundred forty words per minute. Time your script first, so a five-minute video doesn't turn into eleven.\n\nIf you found this useful, you know what to do. See you in the next one.";
+
+  // ---------- editor ----------
+  function countWords(text) {
+    var m = text.trim().match(/\S+/g);
+    return m ? m.length : 0;
+  }
+  function fmt(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+  function refreshStats() {
+    var words = countWords(scriptBox.value);
+    var wpm = +wpmSlider.value;
+    wordCount.textContent = words;
+    readTime.textContent = fmt(words / wpm * 60);
+    wpmOut.textContent = wpm;
+    wpmEcho.textContent = wpm;
+    emptyNote.classList.toggle("show", words === 0);
+  }
+  scriptBox.addEventListener("input", refreshStats);
+  wpmSlider.addEventListener("input", refreshStats);
+  fontSlider.addEventListener("input", function () {
+    fontOut.textContent = fontSlider.value + "px";
+  });
+  sampleBtn.addEventListener("click", function () {
+    scriptBox.value = SAMPLE;
+    refreshStats();
+    scriptBox.focus();
+  });
+
+  // ---------- prompter engine ----------
+  var running = false, playing = false, rafId = null, lastTs = 0;
+  var offset = 0, basePxPerSec = 40, multiplier = 1, travel = 1, durationSec = 0;
+  var hudTimeout = null;
+
+  function enterPrompter() {
+    var words = countWords(scriptBox.value);
+    if (words === 0) {
+      scriptBox.focus();
+      emptyNote.classList.add("show");
+      return;
+    }
+    scrolltext.textContent = scriptBox.value;
+    scrolltext.style.fontSize = fontSlider.value + "px";
+    prompter.classList.toggle("mirrored", mirrorBox.checked);
+    prompter.classList.add("active");
+    prompter.setAttribute("aria-hidden", "false");
+
+    durationSec = words / (+wpmSlider.value) * 60;
+    // travel distance: full text height; base speed so one pass ≈ estimated duration
+    travel = Math.max(1, scrolltext.scrollHeight - window.innerHeight * 0.45);
+    basePxPerSec = travel / Math.max(1, durationSec);
+    multiplier = 1;
+    offset = 0;
+    running = true;
+    setPlaying(true);
+    updateSpeedLabel();
+    render();
+    showHud();
+  }
+  function exitPrompter() {
+    running = false;
+    setPlaying(false);
+    prompter.classList.remove("active");
+    prompter.setAttribute("aria-hidden", "true");
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+  function setPlaying(p) {
+    playing = p;
+    playBtn.textContent = p ? "Pause" : "Play";
+    prompter.classList.toggle("paused", running && !p);
+    if (p) { lastTs = 0; rafId = requestAnimationFrame(tick); }
+    else if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+  function tick(ts) {
+    if (!running || !playing) return;
+    if (lastTs) {
+      offset += basePxPerSec * multiplier * ((ts - lastTs) / 1000);
+      if (offset >= travel) { offset = travel; setPlaying(false); }
+      render();
+    }
+    lastTs = ts;
+    rafId = requestAnimationFrame(tick);
+  }
+  function render() {
+    scrolltext.style.top = (-offset) + "px";
+    var frac = Math.min(1, offset / travel);
+    progress.style.width = (frac * 100) + "%";
+    var elapsed = (offset / basePxPerSec) / (multiplier || 1);
+    timerEl.textContent = fmt(frac * durationSec) + " / " + fmt(durationSec);
+  }
+  function nudge(px) {
+    offset = Math.min(travel, Math.max(0, offset + px));
+    render();
+  }
+  function changeSpeed(delta) {
+    multiplier = Math.min(3, Math.max(0.3, Math.round((multiplier + delta) * 10) / 10));
+    updateSpeedLabel();
+  }
+  function updateSpeedLabel() {
+    speedLabel.textContent = multiplier.toFixed(1) + "×";
+  }
+  function showHud() {
+    hud.classList.remove("hidden");
+    if (hudTimeout) clearTimeout(hudTimeout);
+    hudTimeout = setTimeout(function () {
+      if (running && playing) hud.classList.add("hidden");
+    }, 2600);
+  }
+
+  startBtn.addEventListener("click", enterPrompter);
+  exitBtn.addEventListener("click", exitPrompter);
+  playBtn.addEventListener("click", function () { setPlaying(!playing); showHud(); });
+  slower.addEventListener("click", function () { changeSpeed(-0.1); showHud(); });
+  faster.addEventListener("click", function () { changeSpeed(0.1); showHud(); });
+  prompter.addEventListener("mousemove", showHud);
+  prompter.addEventListener("touchstart", showHud, { passive: true });
+
+  document.addEventListener("keydown", function (e) {
+    if (!running) return;
+    switch (e.key) {
+      case " ": e.preventDefault(); setPlaying(!playing); showHud(); break;
+      case "Escape": exitPrompter(); break;
+      case "ArrowUp": e.preventDefault(); changeSpeed(0.1); showHud(); break;
+      case "ArrowDown": e.preventDefault(); changeSpeed(-0.1); showHud(); break;
+      case "ArrowLeft": e.preventDefault(); nudge(-window.innerHeight * 0.15); break;
+      case "ArrowRight": e.preventDefault(); nudge(window.innerHeight * 0.15); break;
+      case "m": case "M": prompter.classList.toggle("mirrored"); break;
+    }
+  });
+
+  refreshStats();
+})();
+</script>
+</body>
+</html>
